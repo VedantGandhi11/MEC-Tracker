@@ -215,6 +215,48 @@ def wpr_cards_pdf(period_df, projects, report_title):
     doc.build(story,onFirstPage=_letterhead,onLaterPages=_letterhead)
     return buff.getvalue()
 
+
+def log_report_cards_pdf(log_df, projects, report_title):
+    """Portrait log report with one card per log entry and wrapped progress content."""
+    buff=BytesIO()
+    doc=SimpleDocTemplate(buff,pagesize=A4,leftMargin=30,rightMargin=30,topMargin=88,bottomMargin=48)
+    styles=getSampleStyleSheet()
+    styles.add(ParagraphStyle(name="LogCardTitle",parent=styles["Heading3"],fontSize=9.5,leading=12,textColor=colors.HexColor("#7D2427")))
+    styles.add(ParagraphStyle(name="LogCardBody",parent=styles["BodyText"],fontSize=8,leading=11,wordWrap="CJK"))
+    styles.add(ParagraphStyle(name="LogCardMeta",parent=styles["BodyText"],fontSize=7.3,leading=9,textColor=colors.HexColor("#555555")))
+    story=[Paragraph(report_title,styles["Title"]),Spacer(1,8)]
+    project_map={str(p.get("project_id")):p for p in (projects or [])}
+    width=A4[0]-60
+    def para(v):
+        if v is None or pd.isna(v) or not str(v).strip(): v="—"
+        return Paragraph(str(v).replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\\n","<br/>"),styles["LogCardBody"])
+    if log_df is None or log_df.empty:
+        story.append(Paragraph("No log entries for selected filters.",styles["Normal"]))
+    else:
+        for _,r in log_df.iterrows():
+            pid=str(r.get("project_id") or "")
+            p=project_map.get(pid,{})
+            project_title=p.get("scope_description") or p.get("project_name") or "Project"
+            date=str(r.get("date") or "—")
+            stage=str(r.get("stage_activity") or "—")
+            title=Paragraph(f"{date} | {project_title} (ID: {pid}) | {stage}".replace("&","&amp;").replace("<","&lt;").replace(">","&gt;"),styles["LogCardTitle"])
+            content=[[title],[Paragraph("<b>Work Done / Progress</b>",styles["LogCardMeta"])],[para(r.get("work_done_progress_update"))]]
+            if r.get("manpower") not in (None,""):
+                content.append([Paragraph("<b>Manpower</b>",styles["LogCardMeta"])])
+                content.append([para(r.get("manpower"))])
+            card=Table(content,colWidths=[width],hAlign="LEFT")
+            card.setStyle(TableStyle([
+                ("BACKGROUND",(0,0),(-1,0),colors.HexColor("#F7EEEE")),
+                ("BOX",(0,0),(-1,-1),0.7,colors.HexColor("#7D2427")),
+                ("INNERGRID",(0,1),(-1,-1),0.25,colors.HexColor("#D6D6D6")),
+                ("VALIGN",(0,0),(-1,-1),"TOP"),
+                ("LEFTPADDING",(0,0),(-1,-1),7),("RIGHTPADDING",(0,0),(-1,-1),7),
+                ("TOPPADDING",(0,0),(-1,-1),5),("BOTTOMPADDING",(0,0),(-1,-1),5),
+            ]))
+            story.append(KeepTogether([card,Spacer(1,7)]))
+    doc.build(story,onFirstPage=_letterhead,onLaterPages=_letterhead)
+    return buff.getvalue()
+
 def _letterhead(canvas, doc):
     canvas.saveState()
     bg=os.path.join(os.path.dirname(__file__),"company_template_bg.png")
@@ -430,7 +472,8 @@ def editor_page(client, label, table, pk, fields, project_ids, project_rows):
         if table in ("material_summary","consumable_summary","labour_cost_summary"):
             display["amount"]=display.apply(lambda r: amount_for(table,r.to_dict()),axis=1)
         st.dataframe(style_negative(display),use_container_width=True,hide_index=True)
-        st.download_button("Download PDF",dataframe_pdf(display, label+" — filtered data"),file_name=table+"_filtered.pdf",mime="application/pdf")
+        if table != "daily_log":
+            st.download_button("Download PDF",dataframe_pdf(display, label+" — filtered data"),file_name=table+"_filtered.pdf",mime="application/pdf")
     else: st.info("No records in this sheet yet.")
     st.divider()
     add_tab,edit_tab=st.tabs(["➕ Add row","✏️ Edit / Delete row"])
@@ -519,8 +562,13 @@ except Exception as e:
 with st.sidebar:
     st.markdown("## 🏭 MEC Engineering Works")
     st.caption(f"Signed in: {user.get('display_name') or user.get('phone')} · {str(user.get('role') or 'staff').title()}")
-    sheet_pages=["Master View","Log Report","WPR","Projects","Material Summary","Consumable Summary","Labour Cost Summary","Subcontracting","Other Expenses","Daily Log","Lists","WPR Calc"]
-    page=st.radio("Workbook pages",sheet_pages,key="active_page")
+    sheet_pages=["Master View","Log Report","WPR","Projects","Material Summary","Consumable Summary","Labour Cost Summary","Subcontracting","Other Expenses","Daily Log"]
+    st.markdown("""<style>
+    [data-testid="stSidebar"] div[role="radiogroup"] {display:flex; flex-direction:column; gap:5px;}
+    [data-testid="stSidebar"] div[role="radiogroup"] label {padding:9px 10px; border-radius:7px; border:1px solid rgba(125,36,39,.16); background:rgba(125,36,39,.035);}
+    [data-testid="stSidebar"] div[role="radiogroup"] label:hover {background:rgba(125,36,39,.10);}
+    </style>""",unsafe_allow_html=True)
+    page=st.radio("ERP MODULES",sheet_pages,key="active_page",label_visibility="collapsed")
     st.divider()
     if st.button("Log out",use_container_width=True):
         st.session_state.pop("user",None)
@@ -644,7 +692,8 @@ elif page=="Log Report":
         show_cols=[c for c in ["date","project_id","stage_activity","work_done_progress_update","manpower","issues_delays","next_day_plan","remarks"] if c in out.columns]
         report=out[show_cols].rename(columns={"date":"Date","project_id":"Project ID","stage_activity":"Stage / Activity","work_done_progress_update":"Work Done / Progress Update","manpower":"Manpower","issues_delays":"Issues / Delays","next_day_plan":"Next Day Plan","remarks":"Remarks"})
         st.metric("Entries shown",len(report)); st.dataframe(style_negative(report),use_container_width=True,hide_index=True)
-        st.download_button("Download PDF",dataframe_pdf(report,"MEC Engineering Works — Log Report"),"log_report.pdf","application/pdf")
+        log_pdf=log_report_cards_pdf(out,projects,"MEC Engineering Works — Log Report")
+        st.download_button("Download PDF",log_pdf,"log_report.pdf","application/pdf")
 
 elif page=="WPR":
     st.title("📑 Weekly Progress Report (WPR)")
