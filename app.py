@@ -27,15 +27,26 @@ PROJECT_FIELDS = [
     ("budget_subcontracting","Budget – Subcontracting (₹)","number",False), ("budget_other_expenses","Budget – Other Expenses (₹)","number",False),
 ]
 FIELDS = {
-"material_summary":[("date","Date","date"),("project_id","Project ID","project"),("item_type","Item Type","text"),("description","Description","text"),("material_grade","Material Grade","text"),("thickness_mm","Thickness (mm)","number"),("heat_no","Heat No.","text"),("qty","Qty","number"),("unit","Unit","text"),("rate","Rate (₹/unit)","number"),("amount","Amount (₹)","number"),("supplier","Supplier","text"),("invoice_grn_no","Invoice / GRN No.","text"),("remarks","Remarks","text")],
-"consumable_summary":[("date","Date","date"),("project_id","Project ID","project"),("item","Item","text"),("description_spec","Description / Spec","text"),("qty","Qty","number"),("unit","Unit","text"),("rate","Rate (₹/unit)","number"),("amount","Amount (₹)","number"),("supplier","Supplier","text"),("bill_no","Bill No.","text"),("remarks","Remarks","text")],
-"labour_cost_summary":[("date","Date","date"),("project_id","Project ID","project"),("category","Category","text"),("worker_gang_contractor","Worker / Gang / Contractor","text"),("unit","Unit","text"),("qty","Qty (hrs/days)","number"),("rate","Rate (₹/unit)","number"),("amount","Amount (₹)","number"),("remarks","Remarks","text")],
-"subcontracting":[("date","Date","date"),("project_id","Project ID","project"),("activity","Activity","text"),("party_vendor","Party / Vendor","text"),("wo_invoice_no","WO / Invoice No.","text"),("amount","Amount (₹)","number"),("payment_status","Payment Status","select_payment"),("remarks","Remarks","text")],
-"other_expenses":[("date","Date","date"),("project_id","Project ID","project"),("category","Category","text"),("description","Description","text"),("bill_ref_no","Bill / Ref No.","text"),("amount","Amount (₹)","number"),("remarks","Remarks","text")],
-"daily_log":[("date","Date","date"),("project_id","Project ID","project"),("stage_activity","Stage / Activity","text"),("work_done_progress_update","Work Done / Progress Update","textarea"),("overall_progress_percent","Overall Progress % (cumulative)","number"),("manpower","Manpower (nos)","number"),("issues_delays","Issues / Delays","textarea"),("next_day_plan","Next Day Plan","textarea"),("remarks","Remarks","textarea"),("fitter","Fitter","number"),("welder","Welder","number"),("rigger","Rigger","number"),("helper","Helper","number"),("grinder","Grinder","number")],
+"material_summary":[("date","Date","date"),("project_id","Project ID","project"),("item_type","Item Type","dropdown_material"),("description","Description","text"),("material_grade","Material Grade","text"),("thickness_mm","Thickness (mm)","number"),("heat_no","Heat No.","text"),("qty","Qty","number"),("unit","Unit","dropdown_units"),("rate","Rate (₹/unit)","number"),("supplier","Supplier","text"),("invoice_grn_no","Invoice / GRN No.","text"),("remarks","Remarks","text")],
+"consumable_summary":[("date","Date","date"),("project_id","Project ID","project"),("item","Item","dropdown_consumable"),("description_spec","Description / Spec","text"),("qty","Qty","number"),("unit","Unit","dropdown_units"),("rate","Rate (₹/unit)","number"),("supplier","Supplier","text"),("bill_no","Bill No.","text"),("remarks","Remarks","text")],
+"labour_cost_summary":[("date","Date","date"),("project_id","Project ID","project"),("category","Category","dropdown_labour"),("worker_gang_contractor","Worker / Gang / Contractor","text"),("unit","Unit","dropdown_labour_units"),("qty","Qty (hrs/days)","number"),("rate","Rate (₹/unit)","number"),("remarks","Remarks","text")],
+"subcontracting":[("date","Date","date"),("project_id","Project ID","project"),("activity","Activity","dropdown_subcontract"),("party_vendor","Party / Vendor","text"),("wo_invoice_no","WO / Invoice No.","text"),("qty","Qty","number"),("rate","Rate (₹/unit)","number"),("payment_status","Payment Status","select_payment"),("remarks","Remarks","text")],
+"other_expenses":[("date","Date","date"),("project_id","Project ID","project"),("category","Category","dropdown_other_expense"),("description","Description","text"),("bill_ref_no","Bill / Ref No.","text"),("amount","Amount (₹)","number"),("remarks","Remarks","text")],
+"daily_log":[("date","Date","date"),("project_id","Project ID","project"),("stage_activity","Stage / Activity","dropdown_stages"),("work_done_progress_update","Work Done / Progress Update","textarea"),("overall_progress_percent","Overall Progress % (cumulative)","number"),("manpower","Manpower (nos)","number"),("issues_delays","Issues / Delays","textarea"),("next_day_plan","Next Day Plan","textarea"),("remarks","Remarks","textarea"),("fitter","Fitter","number"),("welder","Welder","number"),("rigger","Rigger","number"),("helper","Helper","number"),("grinder","Grinder","number")],
 }
 STATUS_OPTIONS=["Not Started","In Progress","On Hold","Dispatched","Completed"]
 PAYMENT_OPTIONS=["Paid","Partial","Pending"]
+WORKBOOK_LISTS={
+"dropdown_material":["Plates","Pipes","Flanges","Fittings & Fasteners","Structural Sections","Others"],
+"dropdown_consumable":["Electrodes","Welding Wire","Gas (Argon/CO2)","Discs & Abrasives","Safety & PPE","Others"],
+"dropdown_labour":["Fabrication Workers","Welders","Fitters","Helpers","Supervisors","Others"],
+"dropdown_subcontract":["Machining","NDT","Painting","Rolling & Bending","Heat Treatment","Others"],
+"dropdown_other_expense":["Transportation","Electricity & Fuel","Testing & Certification","Packing & Forwarding","Travel & Stay","Others"],
+"dropdown_units":["MT","Kg","Nos","Mtr","Sq.m","m³","Ltr","Set"],
+"dropdown_labour_units":["Hrs","Days"],
+"dropdown_stages":["Planning & Drawings","Material Procurement","Marking & Cutting","Rolling / Forming","Fit-up & Tacking","Welding","NDT / Testing","Surface Treatment","Painting","Dispatch / Erection","Other"],
+}
+
 
 def db():
     key=st.secrets.get("SUPABASE_SECRET_KEY") or st.secrets.get("SUPABASE_KEY")
@@ -94,6 +105,9 @@ def field_widget(field,label,kind,key,project_ids,old=None):
         except Exception: val=0.0
         return st.number_input(label,value=val,step=1.0,key=key)
     if kind=="textarea": return st.text_area(label,value=str(old or ""),key=key)
+    if kind in WORKBOOK_LISTS:
+        opts=WORKBOOK_LISTS[kind]; idx=opts.index(old) if old in opts else 0
+        return st.selectbox(label,opts,index=idx,key=key)
     if kind=="select_status":
         opts=STATUS_OPTIONS; idx=opts.index(old) if old in opts else 0
         return st.selectbox(label,opts,index=idx,key=key)
@@ -140,30 +154,42 @@ def get_project_costs(tables):
 
 def make_df(rows): return pd.DataFrame(rows or [])
 
+def amount_for(table, vals):
+    # Excel formulas: amount = quantity * rate irrespective of unit.
+    if table in ("material_summary","consumable_summary","labour_cost_summary","subcontracting"):
+        qty=vals.get("qty"); rate=vals.get("rate")
+        if qty is None or rate is None: return None
+        return n(qty)*n(rate)
+    return n(vals.get("amount"))
+
 def editor_page(client, label, table, pk, fields, project_ids, project_rows):
     st.title("📄 "+label)
     records=fetch_all(client,table)
     df=make_df(records)
     if not df.empty:
         shown=table_filter_ui(df,project_ids,prefix="filter_"+table)
-        st.dataframe(shown,use_container_width=True,hide_index=True)
-        st.download_button("Download filtered CSV",shown.to_csv(index=False).encode("utf-8-sig"),file_name=table+"_filtered.csv",mime="text/csv")
+        display=shown.copy()
+        if table in ("material_summary","consumable_summary","labour_cost_summary","subcontracting"):
+            display["amount"]=display.apply(lambda r: amount_for(table,r.to_dict()),axis=1)
+        st.dataframe(display,use_container_width=True,hide_index=True)
+        st.download_button("Download filtered CSV",display.to_csv(index=False).encode("utf-8-sig"),file_name=table+"_filtered.csv",mime="text/csv")
     else: st.info("No records in this sheet yet.")
     st.divider()
     add_tab,edit_tab=st.tabs(["➕ Add row","✏️ Edit / Delete row"])
     with add_tab:
-        with st.form("add_"+table):
-            vals={}; c=st.columns(2)
-            for i,(f,l,k) in enumerate(fields):
-                with c[i%2]: vals[f]=field_widget(f,l,k,"add_"+table+"_"+f,project_ids)
-            submit=st.form_submit_button("Add record",type="primary")
-        if submit:
+        vals={}
+        c=st.columns(2)
+        for i,(f,l,k) in enumerate(fields):
+            with c[i%2]:
+                vals[f]=field_widget(f,l,k,"add_"+table+"_"+f,project_ids)
+        auto_amount=table in ("material_summary","consumable_summary","labour_cost_summary","subcontracting")
+        if auto_amount:
+            amt=amount_for(table,vals)
+            st.metric("Calculated Amount (Qty × Rate)",money(amt) if amt is not None else "Enter Qty and Rate")
+        if st.button("Add record",key="add_submit_"+table,type="primary"):
             try:
                 vals={f:clean(vals[f],k) for f,l,k in fields}
-                # Spreadsheet amount formulas: Qty × Rate where both inputs exist.
-                if table in ("material_summary","consumable_summary","labour_cost_summary") and vals.get("amount") in (None,0):
-                    qty=n(vals.get("qty")); rate=n(vals.get("rate"))
-                    if qty and rate: vals["amount"]=qty*rate
+                if auto_amount: vals["amount"]=amount_for(table,vals)
                 client.table(table).insert(vals).execute()
                 st.success("Record added."); st.rerun()
             except Exception as e: st.error(f"Add failed: {e}")
@@ -173,16 +199,19 @@ def editor_page(client, label, table, pk, fields, project_ids, project_rows):
             ids=df[pk].tolist()
             chosen=st.selectbox("Select record by ID",ids,key="choose_"+table)
             record=next(r for r in records if r.get(pk)==chosen)
-            with st.form("edit_"+table):
-                vals={}; c=st.columns(2)
-                for i,(f,l,k) in enumerate(fields):
-                    with c[i%2]: vals[f]=field_widget(f,l,k,"edit_"+table+"_"+f,project_ids,record.get(f))
-                update=st.form_submit_button("Save changes",type="primary")
-            if update:
+            vals={}
+            c=st.columns(2)
+            for i,(f,l,k) in enumerate(fields):
+                with c[i%2]:
+                    vals[f]=field_widget(f,l,k,"edit_"+table+"_"+f,project_ids,record.get(f))
+            auto_amount=table in ("material_summary","consumable_summary","labour_cost_summary","subcontracting")
+            if auto_amount:
+                amt=amount_for(table,vals)
+                st.metric("Calculated Amount (Qty × Rate)",money(amt) if amt is not None else "Enter Qty and Rate")
+            if st.button("Save changes",key="update_submit_"+table,type="primary"):
                 try:
                     vals={f:clean(vals[f],k) for f,l,k in fields}
-                    if table in ("material_summary","consumable_summary","labour_cost_summary") and vals.get("qty") is not None and vals.get("rate") is not None:
-                        vals["amount"]=n(vals["qty"])*n(vals["rate"])
+                    if auto_amount: vals["amount"]=amount_for(table,vals)
                     client.table(table).update(vals).eq(pk,chosen).execute()
                     st.success("Updated."); st.rerun()
                 except Exception as e: st.error(f"Update failed: {e}")
@@ -337,28 +366,57 @@ elif page=="Sheet3":
     else: st.info("No entries yet.")
 
 elif page=="Projects":
-    editor_page(client,"Projects","projects","project_id",[(f,l,k) for f,l,k,_ in PROJECT_FIELDS],project_ids,projects)
+    st.title("📁 Projects Register")
+    # Workbook's calculated columns: Total Budget, Actual Cost to Date, Profit,
+    # Margin % (profit/order value), and Under/(Over) Budget.
+    all_cost_data={}
+    for tbl in ["material_summary","consumable_summary","labour_cost_summary","subcontracting","other_expenses"]:
+        try: all_cost_data[tbl]=fetch_all(client,tbl)
+        except Exception as e: st.warning(f"Could not load {tbl}: {e}"); all_cost_data[tbl]=[]
+    actual_by_project={}
+    for tbl,rows in all_cost_data.items():
+        for row in rows:
+            pid=str(row.get("project_id") or "")
+            actual_by_project[pid]=actual_by_project.get(pid,0)+n(row.get("amount"))
+    computed=[]
+    for p in projects:
+        pid=str(p.get("project_id") or "")
+        budget=sum(n(p.get(k)) for k in ["budget_material","budget_consumables","budget_labour","budget_subcontracting","budget_other_expenses"])
+        actual=actual_by_project.get(pid,0)
+        order=n(p.get("order_value"))
+        profit=order-actual
+        computed.append({**p,"total_budget":budget,"actual_cost_to_date":actual,"profit":profit,
+                        "margin_percent":(profit/order*100) if order else None,
+                        "under_over_budget":budget-actual})
+    project_view=make_df(computed)
+    if not project_view.empty:
+        cols=[c for c in ["project_id","client","scope_description","po_no","number_of_tanks","order_value","start_date","dispatch_date","status","budget_material","budget_consumables","budget_labour","budget_subcontracting","budget_other_expenses","total_budget","actual_cost_to_date","profit","margin_percent","under_over_budget"] if c in project_view.columns]
+        rename={"total_budget":"Total Budget (₹)","actual_cost_to_date":"Actual Cost to Project (₹)","profit":"Profit (₹)","margin_percent":"Profit Margin %","under_over_budget":"Under / (Over) Budget (₹)"}
+        st.dataframe(project_view[cols].rename(columns=rename),use_container_width=True,hide_index=True)
+        st.download_button("Download project register CSV",project_view[cols].rename(columns=rename).to_csv(index=False).encode("utf-8-sig"),"projects_register.csv","text/csv")
+        st.caption("Profit = Order Value − Actual Cost. Profit Margin % = Profit ÷ Order Value. Budget variance = Total Budget − Actual Cost.")
+    editor_page(client,"Projects — Add / Edit / Delete","projects","project_id",[(f,l,k) for f,l,k,_ in PROJECT_FIELDS],project_ids,projects)
 
 elif page in ["Material Summary","Consumable Summary","Labour Cost Summary","Subcontracting","Other Expenses","Daily Log"]:
     table,pk=TABLES[page]
     editor_page(client,page,table,pk,FIELDS[table],project_ids,projects)
 
 elif page=="Lists":
-    st.title("🧰 Lists — workbook dropdown values")
-    st.info("The original workbook's Lists sheet is a dropdown-configuration sheet. Your current Supabase schema does not include a persistent lists/configuration table, so the categories below are shown as defaults. To edit and save these lists across users, add a `tracker_lists` table and wire its CRUD into this page.")
-    defaults={
-      "Material Item Types":["Plates","Pipes","Flanges","Fittings & Fasteners","Structural Sections","Others"],
-      "Consumable Items":["Electrodes","Welding Wire","Gas (Argon/CO2/O2)","Discs & Abrasives","Safety & PPE","Others"],
-      "Labour Categories":["Fabrication Workers","Welders","Fitters","Helpers","Supervisors","Others"],
-      "Subcontract Activities":["Machining","NDT","Painting","Rolling & Bending","Heat Treatment","Others"],
-      "Other Expense Categories":["Transportation","Electricity & Fuel","Testing & Certification","Packing & Forwarding","Travel & Stay","Others"],
-      "Units (material / consumables)":["MT","Kg","Nos","Mtr","Sq.m","m³","Ltr","Set","Lot","Box"],
-      "Labour Units":["Hrs","Days"],"Project Status":STATUS_OPTIONS,"Payment Status":PAYMENT_OPTIONS,
-      "Work Stages (Daily Log)":["Planning & Drawings","Material Procurement","Marking & Cutting","Rolling / Forming","Fit-up & Tacking","Welding","NDT / Testing","Surface Treatment","Painting","Dispatch / Erection","Other"]
+    st.title("🧰 Lists — Excel dropdown values")
+    list_labels={
+      "Material Item Types":"dropdown_material","Consumable Items":"dropdown_consumable",
+      "Labour Categories":"dropdown_labour","Subcontract Activities":"dropdown_subcontract",
+      "Other Expense Categories":"dropdown_other_expense","Units (material / consumables)":"dropdown_units",
+      "Labour Units":"dropdown_labour_units","Work Stages (Daily Log)":"dropdown_stages"
     }
-    for category,items in defaults.items():
-        with st.expander(category):
-            st.dataframe(pd.DataFrame({"Dropdown Values":items}),use_container_width=True,hide_index=True)
+    for label,key in list_labels.items():
+        with st.expander(label):
+            st.dataframe(pd.DataFrame({"Dropdown Values":WORKBOOK_LISTS[key]}),use_container_width=True,hide_index=True)
+    with st.expander("Project Status"):
+        st.dataframe(pd.DataFrame({"Dropdown Values":STATUS_OPTIONS}),use_container_width=True,hide_index=True)
+    with st.expander("Payment Status"):
+        st.dataframe(pd.DataFrame({"Dropdown Values":PAYMENT_OPTIONS}),use_container_width=True,hide_index=True)
+    st.caption("These are matched to the Lists sheet's current dropdown entries. They are code-defined constants; editing them requires changing WORKBOOK_LISTS in app.py.")
 
 elif page=="WPR Calc":
     st.title("⚙️ WPR Calc — helper report")
