@@ -15,6 +15,9 @@ from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.enums import TA_LEFT
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
 from reportlab.lib.utils import ImageReader
+from reportlab.platypus import PageBreak, KeepTogether, Image as PDFImage
+from reportlab.lib.units import inch
+import matplotlib.pyplot as plt
 
 def dataframe_pdf(df, title, filename=None):
     """Render a dataframe/report onto the MEC letterhead PDF template."""
@@ -44,6 +47,99 @@ def dataframe_pdf(df, title, filename=None):
         ]))
         story.append(table)
     doc.build(story, onFirstPage=_letterhead, onLaterPages=_letterhead)
+    return buff.getvalue()
+
+
+def master_project_report_pdf(project_rows, summary_sections, final_breakdown, actual_head_totals, report_title):
+    """Portrait A4 comprehensive project report with compact cards and wrapped tables."""
+    buff=BytesIO()
+    doc=SimpleDocTemplate(buff,pagesize=A4,leftMargin=30,rightMargin=30,topMargin=88,bottomMargin=48)
+    styles=getSampleStyleSheet()
+    styles.add(ParagraphStyle(name="MECSection",parent=styles["Heading2"],textColor=colors.HexColor("#7D2427"),fontSize=11,leading=14,spaceBefore=8,spaceAfter=5))
+    styles.add(ParagraphStyle(name="MECBodySmall",parent=styles["BodyText"],fontSize=7.5,leading=9))
+    story=[Paragraph(report_title,styles["Title"]),Spacer(1,8)]
+
+    def cell(v):
+        if isinstance(v,(float,np.floating)):
+            txt=f"{v:,.2f}"
+        elif isinstance(v,(int,np.integer)):
+            txt=f"{v:,}"
+        elif pd.isna(v):
+            txt="—"
+        else:
+            txt=str(v)
+        return Paragraph(txt.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;"),styles["MECBodySmall"])
+
+    def add_table(df, widths=None):
+        if df is None or df.empty:
+            story.append(Paragraph("No records available.",styles["MECBodySmall"]))
+            return
+        data=[[cell(c) for c in df.columns]]
+        data.extend([[cell(v) for v in row] for row in df.itertuples(index=False,name=None)])
+        avail=A4[0]-60
+        if widths is None:
+            widths=[avail/len(df.columns)]*len(df.columns)
+        t=Table(data,colWidths=widths,repeatRows=1,hAlign="LEFT")
+        t.setStyle(TableStyle([
+            ("BACKGROUND",(0,0),(-1,0),colors.HexColor("#7D2427")),
+            ("TEXTCOLOR",(0,0),(-1,0),colors.white),
+            ("FONTNAME",(0,0),(-1,-1),"Helvetica"),
+            ("FONTSIZE",(0,0),(-1,-1),7),
+            ("GRID",(0,0),(-1,-1),0.35,colors.HexColor("#C9C9C9")),
+            ("VALIGN",(0,0),(-1,-1),"TOP"),
+            ("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.white,colors.HexColor("#F7EEEE")]),
+            ("LEFTPADDING",(0,0),(-1,-1),4),("RIGHTPADDING",(0,0),(-1,-1),4),
+            ("TOPPADDING",(0,0),(-1,-1),4),("BOTTOMPADDING",(0,0),(-1,-1),4),
+        ]))
+        story.append(t); story.append(Spacer(1,7))
+
+    story.append(Paragraph("Project Details",styles["MECSection"]))
+    project_df=pd.DataFrame(project_rows or [])
+    if not project_df.empty:
+        preferred=[("project_id","Project ID"),("project_name","Project Name"),("client","Client"),("po_no","PO No."),("status","Status"),("number_of_tanks","No. of Tanks"),("order_value","Order Value (₹)")]
+        chosen=[(key,label) for key,label in preferred if key in project_df.columns]
+        if not chosen:
+            chosen=[(c,c.replace("_"," ").title()) for c in project_df.columns[:6]]
+        project_detail=project_df[[k for k,l in chosen]].copy()
+        project_detail.columns=[l for k,l in chosen]
+        add_table(project_detail)
+    else:
+        story.append(Paragraph("No project details found.",styles["MECBodySmall"]))
+
+    story.append(Paragraph("Actual Heads — Pie Chart",styles["MECSection"]))
+    labels=[str(k) for k,v in actual_head_totals.items() if n(v)>0]
+    values=[n(v) for k,v in actual_head_totals.items() if n(v)>0]
+    if values:
+        fig,ax=plt.subplots(figsize=(5.2,3.3))
+        ax.pie(values,labels=labels,autopct="%1.1f%%",startangle=90,textprops={"fontsize":7})
+        ax.axis("equal")
+        chart=BytesIO(); fig.savefig(chart,format="png",dpi=150,bbox_inches="tight"); plt.close(fig); chart.seek(0)
+        story.append(PDFImage(chart,width=4.7*inch,height=2.9*inch))
+        story.append(Spacer(1,6))
+    else:
+        story.append(Paragraph("No actual cost values available for the chart.",styles["MECBodySmall"]))
+
+    story.append(Paragraph("Actual Heads — Detailed Summary",styles["MECSection"]))
+    for section_title,df in summary_sections:
+        story.append(Paragraph(section_title,styles["Heading3"]))
+        if df is not None and not df.empty:
+            cols=list(df.columns)
+            # portrait-friendly: compact four-column report tables, wrapping labels.
+            avail=A4[0]-60
+            if len(cols)==4:
+                widths=[avail*.31,avail*.20,avail*.22,avail*.27]
+            elif len(cols)==3:
+                widths=[avail*.42,avail*.25,avail*.33]
+            else:
+                widths=[avail/len(cols)]*len(cols)
+            add_table(df,widths)
+        else:
+            story.append(Paragraph("No records available.",styles["MECBodySmall"]))
+            story.append(Spacer(1,5))
+
+    story.append(Paragraph("Final Project Cost Breakdown",styles["MECSection"]))
+    add_table(final_breakdown,[ (A4[0]-60)*.40,(A4[0]-60)*.20,(A4[0]-60)*.20,(A4[0]-60)*.20 ])
+    doc.build(story,onFirstPage=_letterhead,onLaterPages=_letterhead)
     return buff.getvalue()
 
 def _letterhead(canvas, doc):
@@ -384,7 +480,6 @@ if page=="Master View":
         else:
             view=df[[c for c in columns if c in df.columns]]
             st.dataframe(style_negative(view),use_container_width=True,hide_index=True)
-            st.download_button("Download PDF — "+title,dataframe_pdf(view,"MEC Engineering Works — "+title),key="pdf_master_"+title,file_name=title.lower().replace(" ","_")+".pdf",mime="application/pdf")
     show_summary("Material Summary",summarize_group("material_summary","item_type","qty"),["Description","Qty","Avg Rate (₹)","Amount (₹)"])
     show_summary("Consumables Summary",summarize_group("consumable_summary","item","qty"),["Description","Qty","Avg Rate (₹)","Amount (₹)"])
     show_summary("Labour Cost Summary",summarize_group("labour_cost_summary","category","qty"),["Description","Qty","Avg Rate (₹)","Amount (₹)"])
@@ -403,8 +498,30 @@ if page=="Master View":
     breakdown.append({"Cost Head":"Profit (Order Value − Total Cost)","Budget (₹)":order-total_budget,"Actual (₹)":order-total_actual,"Variance (₹)":(order-total_actual)-(order-total_budget)})
     breakdown.append({"Cost Head":"Profit Margin (%)","Budget (₹)":(order-total_budget)/order*100 if order else 0,"Actual (₹)":(order-total_actual)/order*100 if order else 0,"Variance (₹)":((order-total_actual)-(order-total_budget))/order*100 if order else 0})
     final_df=make_df(breakdown)
+    st.subheader("Actual Heads — Pie Chart")
+    actual_head_totals={label: sum(n(x.get("amount")) for x in table_data.get(t,[]) if pick=="ALL PROJECTS" or str(x.get("project_id"))==pick) for label,t,budget_key in heads}
+    chart_labels=[k for k,v in actual_head_totals.items() if v>0]
+    chart_values=[v for k,v in actual_head_totals.items() if v>0]
+    if chart_values:
+        fig,ax=plt.subplots(figsize=(7,4))
+        ax.pie(chart_values,labels=chart_labels,autopct="%1.1f%%",startangle=90)
+        ax.axis("equal")
+        st.pyplot(fig,use_container_width=False)
+        plt.close(fig)
+    else:
+        st.info("No actual cost values available for the pie chart.")
     st.dataframe(style_negative(final_df),use_container_width=True,hide_index=True)
-    st.download_button("Download PDF — Final Cost Breakdown",dataframe_pdf(final_df,"MEC Engineering Works — Final Project Cost Breakdown"),"final_cost_breakdown.pdf","application/pdf")
+    report_summaries=[
+        ("Material Summary",summarize_group("material_summary","item_type","qty")[["Description","Qty","Avg Rate (₹)","Amount (₹)"]] if not summarize_group("material_summary","item_type","qty").empty else pd.DataFrame()),
+        ("Consumables Summary",summarize_group("consumable_summary","item","qty")[["Description","Qty","Avg Rate (₹)","Amount (₹)"]] if not summarize_group("consumable_summary","item","qty").empty else pd.DataFrame()),
+        ("Labour Cost Summary",summarize_group("labour_cost_summary","category","qty")[["Description","Qty","Avg Rate (₹)","Amount (₹)"]] if not summarize_group("labour_cost_summary","category","qty").empty else pd.DataFrame()),
+        ("Subcontracting Summary",summarize_group("subcontracting","activity",entries_mode=True)[["Description","Entries","Share %","Amount (₹)"]] if not summarize_group("subcontracting","activity",entries_mode=True).empty else pd.DataFrame()),
+        ("Other Expenses Summary",summarize_group("other_expenses","category",entries_mode=True)[["Description","Entries","Share %","Amount (₹)"]] if not summarize_group("other_expenses","category",entries_mode=True).empty else pd.DataFrame())
+    ]
+    report_projects=selected if selected else []
+    report_title=("MEC Engineering Works — Project Report: "+pick) if pick!="ALL PROJECTS" else "MEC Engineering Works — Complete Project Report"
+    report_pdf=master_project_report_pdf(report_projects,report_summaries,final_df,actual_head_totals,report_title)
+    st.download_button("📄 Download Complete Project Report (PDF)",report_pdf,"MEC_complete_project_report.pdf","application/pdf")
     st.subheader("Detailed project register")
     st.dataframe(style_negative(make_df(selected)),use_container_width=True,hide_index=True)
 
