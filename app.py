@@ -139,6 +139,19 @@ def load_projects(client):
     rows=fetch_all(client,"projects")
     return rows, [str(r["project_id"]) for r in rows if r.get("project_id")]
 
+def load_lists_from_db(client):
+    """Load workbook dropdown categories and values from public.lists."""
+    rows=fetch_all(client,"lists")
+    grouped={}
+    for row in rows:
+        key=str(row.get("category_key") or "")
+        value=str(row.get("item_value") or "").strip()
+        if key and value:
+            grouped.setdefault(key,[]).append((int(row.get("sort_order") or 0),value))
+    return {key:[value for _,value in sorted(values,key=lambda pair:(pair[0],pair[1].casefold()))]
+            for key,values in grouped.items()}
+
+
 def field_widget(field,label,kind,key,project_ids,old=None):
     if kind=="project":
         opts=project_ids or [""]; idx=opts.index(old) if old in opts else 0
@@ -202,14 +215,14 @@ def get_project_costs(tables):
 def make_df(rows): return pd.DataFrame(rows or [])
 
 def style_negative(df):
-    """Color every negative numeric cell red in any displayed dataframe."""
+    """Apply red styling to negative numeric cells; compatible with modern pandas."""
     if df is None or df.empty:
         return df
     def negative_red(value):
         if isinstance(value, (int, float, np.number)) and pd.notna(value) and value < 0:
             return "color: red; font-weight: 600;"
         return ""
-    return df.style.applymap(negative_red)
+    return df.style.map(negative_red)
 
 
 def amount_for(table, vals):
@@ -303,15 +316,30 @@ user=st.session_state.user
 try: projects,project_ids=load_projects(client)
 except Exception as e: st.error(f"Projects access failed: {e}"); st.stop()
 project_df=make_df(projects)
+try:
+    db_lists=load_lists_from_db(client)
+    if db_lists:
+        for list_key in WORKBOOK_LISTS:
+            if list_key in db_lists:
+                WORKBOOK_LISTS[list_key]=db_lists[list_key]
+        if "project_status" in db_lists: STATUS_OPTIONS=db_lists["project_status"]
+        if "payment_status" in db_lists: PAYMENT_OPTIONS=db_lists["payment_status"]
+    else:
+        st.warning("Supabase lists table is empty; built-in defaults are in use.")
+except Exception as e:
+    st.warning(f"Could not load dropdown values from lists table: {e}. Built-in defaults are in use.")
+
 with st.sidebar:
     st.markdown("## 🏭 MEC Engineering Works")
     st.caption(f"Signed in: {user.get('display_name') or user.get('phone')} · {str(user.get('role') or 'staff').title()}")
     sheet_pages=["Master View","Log Report","WPR","Projects","Material Summary","Consumable Summary","Labour Cost Summary","Subcontracting","Other Expenses","Daily Log","Lists","WPR Calc"]
-    page=st.radio("Workbook pages", sheet_pages, key="active_page")
+    page=st.radio("Workbook pages",sheet_pages,key="active_page")
     st.divider()
     if st.button("Log out",use_container_width=True):
         st.session_state.pop("user",None)
         st.rerun()
+
+page=st.session_state.get("active_page","Master View")
 
 # Pull data once per rerun for report/dashboard views
 if page in ["Master View","Log Report","WPR","WPR Calc"]:
@@ -335,8 +363,13 @@ if page=="Master View":
         rows=[r for r in table_data.get(table_name,[]) if pick=="ALL PROJECTS" or str(r.get("project_id"))==pick]
         if not rows: return pd.DataFrame()
         grouped={}
+        list_key={"material_summary":"dropdown_material","consumable_summary":"dropdown_consumable","labour_cost_summary":"dropdown_labour","subcontracting":"dropdown_subcontract","other_expenses":"dropdown_other_expense"}.get(table_name)
+        allowed=WORKBOOK_LISTS.get(list_key,[]) if list_key else []
+        fixed_others=next((x for x in allowed if x.strip().casefold()=="others"),"Others")
+        allowed_without_others=[x for x in allowed if x.strip().casefold()!="others"]
         for r in rows:
-            key=str(r.get(group_field) or "Others")
+            raw=str(r.get(group_field) or "").strip()
+            key=raw if raw in allowed_without_others else fixed_others
             g=grouped.setdefault(key,{"Description":key,"Entries":0,"Qty":0.0,"Amount (₹)":0.0})
             g["Entries"]+=1; g["Qty"]+=n(r.get(qty_field)) if qty_field else 0
             g["Amount (₹)"]+=n(r.get("amount"))
@@ -453,23 +486,55 @@ elif page in ["Material Summary","Consumable Summary","Labour Cost Summary","Sub
     editor_page(client,page,table,pk,FIELDS[table],project_ids,projects)
 
 elif page=="Lists":
-    st.title("🧰 Lists — Excel dropdown values")
-    list_labels={
-      "Material Item Types":"dropdown_material","Consumable Items":"dropdown_consumable",
-      "Labour Categories":"dropdown_labour","Subcontract Activities":"dropdown_subcontract",
-      "Other Expense Categories":"dropdown_other_expense","Units (material / consumables)":"dropdown_units",
-      "Labour Units":"dropdown_labour_units","Work Stages (Daily Log)":"dropdown_stages"
-    }
-    for label,key in list_labels.items():
-        with st.expander(label):
-            st.dataframe(style_negative(pd.DataFrame({"Dropdown Values":WORKBOOK_LISTS[key]})),use_container_width=True,hide_index=True)
-    with st.expander("Project Status"):
-        st.dataframe(style_negative(pd.DataFrame({"Dropdown Values":STATUS_OPTIONS})),use_container_width=True,hide_index=True)
-    with st.expander("Payment Status"):
-        st.dataframe(style_negative(pd.DataFrame({"Dropdown Values":PAYMENT_OPTIONS})),use_container_width=True,hide_index=True)
-    st.caption("These are matched to the Lists sheet's current dropdown entries. They are code-defined constants; editing them requires changing WORKBOOK_LISTS in app.py.")
-    lists_df=pd.DataFrame([{"List Name":label,"Values":", ".join(WORKBOOK_LISTS[key])} for label,key in list_labels.items()])
-    st.download_button("Download PDF — Lists",dataframe_pdf(lists_df,"MEC Engineering Works — Dropdown Lists"),"dropdown_lists.pdf","application/pdf")
+    st.title("🧰 Lists — dropdown values from Supabase")
+    try:
+        list_rows=fetch_all(client,"lists")
+        lists_df=make_df(list_rows)
+        if not lists_df.empty:
+            lists_df=lists_df.sort_values(["category_key","sort_order"],kind="stable")
+            st.dataframe(style_negative(lists_df),use_container_width=True,hide_index=True)
+            st.download_button("Download PDF — Lists",dataframe_pdf(lists_df,"MEC Engineering Works — Dropdown Lists"),"dropdown_lists.pdf","application/pdf")
+        else:
+            st.info("No list values found. Apply the SQL migration to seed the Lists table.")
+        st.subheader("Add a dropdown value")
+        category_options=list(WORKBOOK_LISTS.keys())+["project_status","payment_status"]
+        category_labels={
+            "dropdown_material":"Material Item Types","dropdown_consumable":"Consumable Items",
+            "dropdown_labour":"Labour Categories","dropdown_subcontract":"Subcontract Activities",
+            "dropdown_other_expense":"Other Expense Categories","dropdown_units":"Units (material / consumables)",
+            "dropdown_labour_units":"Labour Units","dropdown_stages":"Work Stages (Daily Log)",
+            "project_status":"Project Status","payment_status":"Payment Status"
+        }
+        selected_category=st.selectbox("List category",category_options,format_func=lambda x:category_labels.get(x,x))
+        new_value=st.text_input("New dropdown value")
+        if st.button("Add value",type="primary"):
+            cleaned=new_value.strip()
+            if not cleaned:
+                st.error("Enter a dropdown value.")
+            elif cleaned.casefold()=="others" and selected_category in ["dropdown_material","dropdown_consumable","dropdown_labour","dropdown_subcontract","dropdown_other_expense"]:
+                st.error("'Others' is fixed in these categories and cannot be added/changed.")
+            elif any(str(x.get("category_key"))==selected_category and str(x.get("item_value","")).casefold()==cleaned.casefold() for x in list_rows):
+                st.error("That value already exists in this category.")
+            else:
+                try:
+                    max_order=max([int(x.get("sort_order") or 0) for x in list_rows if x.get("category_key")==selected_category] or [0])
+                    client.table("lists").insert({"category_key":selected_category,"item_value":cleaned,"sort_order":max_order+1,"is_fixed":False}).execute()
+                    st.success("Dropdown value added.")
+                    st.rerun()
+                except Exception as e: st.error(f"Could not add value: {e}")
+        st.subheader("Remove a dropdown value")
+        removable=[r for r in list_rows if not r.get("is_fixed")]
+        if removable:
+            rowchoice=st.selectbox("Select value to remove",removable,format_func=lambda r:f"{category_labels.get(r.get('category_key'),r.get('category_key'))} — {r.get('item_value')}")
+            if st.button("Remove selected value"):
+                try:
+                    client.table("lists").delete().eq("id",rowchoice["id"]).execute()
+                    st.success("Value removed."); st.rerun()
+                except Exception as e: st.error(f"Could not remove value: {e}")
+        else:
+            st.caption("No removable values. Fixed entries such as 'Others' are protected.")
+    except Exception as e:
+        st.error(f"Lists table is unavailable: {e}")
 
 elif page=="WPR Calc":
     st.title("⚙️ WPR Calc — helper report")
