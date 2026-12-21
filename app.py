@@ -464,62 +464,95 @@ def amount_for(table, vals):
 
 def editor_page(client, label, table, pk, fields, project_ids, project_rows):
     st.title("📄 "+label)
+
+    # A per-table generation counter resets stale widget values after every
+    # successful mutation, while the live DB fetch refreshes the visible grid.
+    epoch_key=f"crud_epoch_{table}"
+    epoch=int(st.session_state.get(epoch_key,0))
     records=fetch_all(client,table)
     df=make_df(records)
+
     if not df.empty:
-        shown=table_filter_ui(df,project_ids,prefix="filter_"+table)
+        shown=table_filter_ui(df,project_ids,prefix=f"filter_{table}_{epoch}")
         display=shown.copy()
         if table in ("material_summary","consumable_summary","labour_cost_summary"):
             display["amount"]=display.apply(lambda r: amount_for(table,r.to_dict()),axis=1)
         st.dataframe(style_negative(display),use_container_width=True,hide_index=True)
         if table != "daily_log":
-            st.download_button("Download PDF",dataframe_pdf(display, label+" — filtered data"),file_name=table+"_filtered.pdf",mime="application/pdf")
-    else: st.info("No records in this sheet yet.")
+            st.download_button("Download PDF",dataframe_pdf(display, label+" — filtered data"),
+                               file_name=table+"_filtered.pdf",mime="application/pdf")
+    else:
+        st.info("No records in this sheet yet.")
+
     st.divider()
     add_tab,edit_tab=st.tabs(["➕ Add row","✏️ Edit / Delete row"])
+
     with add_tab:
         vals={}
         c=st.columns(2)
         for i,(f,l,k) in enumerate(fields):
             with c[i%2]:
-                vals[f]=field_widget(f,l,k,"add_"+table+"_"+f,project_ids)
+                vals[f]=field_widget(f,l,k,f"add_{table}_{epoch}_{f}",project_ids)
         auto_amount=table in ("material_summary","consumable_summary","labour_cost_summary")
         if auto_amount:
             amt=amount_for(table,vals)
             st.metric("Calculated Amount (Qty × Rate)",money(amt) if amt is not None else "Enter Qty and Rate")
-        if st.button("Add record",key="add_submit_"+table,type="primary"):
+
+        if st.button("Add record",key=f"add_submit_{table}_{epoch}",type="primary"):
             try:
-                vals={f:clean(vals[f],k) for f,l,k in fields}
-                if auto_amount: vals["amount"]=amount_for(table,vals)
-                client.table(table).insert(vals).execute()
-                st.success("Record added."); st.rerun()
-            except Exception as e: st.error(f"Add failed: {e}")
+                payload={f:clean(vals[f],k) for f,l,k in fields}
+                if auto_amount:
+                    payload["amount"]=amount_for(table,payload)
+                # Request returned row(s), so the operation is confirmed and
+                # the next rerun reads the fresh table state from Supabase.
+                result=client.table(table).insert(payload).select("*").execute()
+                if not result.data:
+                    raise RuntimeError("Supabase did not return the inserted record.")
+                st.session_state[epoch_key]=epoch+1
+                st.rerun()
+            except Exception as e:
+                st.error(f"Add failed: {e}")
+
     with edit_tab:
-        if df.empty: st.info("There are no records to edit or delete.")
+        if df.empty:
+            st.info("There are no records to edit or delete.")
         else:
             ids=df[pk].tolist()
-            chosen=st.selectbox("Select record by ID",ids,key="choose_"+table)
-            record=next(r for r in records if r.get(pk)==chosen)
+            chosen=st.selectbox("Select record by ID",ids,key=f"choose_{table}_{epoch}")
+            record=next(r for r in records if str(r.get(pk))==str(chosen))
             vals={}
             c=st.columns(2)
             for i,(f,l,k) in enumerate(fields):
                 with c[i%2]:
-                    vals[f]=field_widget(f,l,k,"edit_"+table+"_"+f,project_ids,record.get(f))
+                    vals[f]=field_widget(f,l,k,f"edit_{table}_{epoch}_{f}",project_ids,record.get(f))
             auto_amount=table in ("material_summary","consumable_summary","labour_cost_summary")
             if auto_amount:
                 amt=amount_for(table,vals)
                 st.metric("Calculated Amount (Qty × Rate)",money(amt) if amt is not None else "Enter Qty and Rate")
-            if st.button("Save changes",key="update_submit_"+table,type="primary"):
+
+            if st.button("Save changes",key=f"update_submit_{table}_{epoch}",type="primary"):
                 try:
-                    vals={f:clean(vals[f],k) for f,l,k in fields}
-                    if auto_amount: vals["amount"]=amount_for(table,vals)
-                    client.table(table).update(vals).eq(pk,chosen).execute()
-                    st.success("Updated."); st.rerun()
-                except Exception as e: st.error(f"Update failed: {e}")
-            confirm=st.checkbox("Confirm permanent deletion",key="confirm_del_"+table)
-            if st.button("🗑️ Delete selected record",key="delete_"+table,disabled=not confirm):
-                try: client.table(table).delete().eq(pk,chosen).execute(); st.success("Deleted."); st.rerun()
-                except Exception as e: st.error(f"Delete failed: {e}")
+                    payload={f:clean(vals[f],k) for f,l,k in fields}
+                    if auto_amount:
+                        payload["amount"]=amount_for(table,payload)
+                    result=client.table(table).update(payload).eq(pk,chosen).select("*").execute()
+                    if not result.data:
+                        raise RuntimeError("No matching record was updated. Check the selected ID and Supabase permissions.")
+                    st.session_state[epoch_key]=epoch+1
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"Update failed: {e}")
+
+            confirm=st.checkbox("Confirm permanent deletion",key=f"confirm_del_{table}_{epoch}")
+            if st.button("🗑️ Delete selected record",key=f"delete_{table}_{epoch}",disabled=not confirm):
+                try:
+                    result=client.table(table).delete().eq(pk,chosen).select("*").execute()
+                    if not result.data:
+                        raise RuntimeError("No matching record was deleted. Check the selected ID and Supabase permissions.")
+                    st.session_state[epoch_key]=epoch+1
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"Delete failed: {e}")
 
 # Login
 try: client=db()
