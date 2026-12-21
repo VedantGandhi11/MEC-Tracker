@@ -142,6 +142,79 @@ def master_project_report_pdf(project_rows, summary_sections, final_breakdown, a
     doc.build(story,onFirstPage=_letterhead,onLaterPages=_letterhead)
     return buff.getvalue()
 
+
+def wpr_cards_pdf(period_df, projects, report_title):
+    """Create a portrait A4 WPR PDF with one project card and compact entry cards."""
+    buff=BytesIO()
+    doc=SimpleDocTemplate(buff,pagesize=A4,leftMargin=30,rightMargin=30,topMargin=88,bottomMargin=48)
+    styles=getSampleStyleSheet()
+    styles.add(ParagraphStyle(name="WPRProjectTitle",parent=styles["Heading2"],textColor=colors.HexColor("#7D2427"),fontSize=12,leading=15,spaceAfter=3))
+    styles.add(ParagraphStyle(name="WPRLabel",parent=styles["BodyText"],fontSize=7.2,leading=9,textColor=colors.HexColor("#7D2427"),fontName="Helvetica-Bold"))
+    styles.add(ParagraphStyle(name="WPRValue",parent=styles["BodyText"],fontSize=7.5,leading=10,wordWrap="CJK"))
+    styles.add(ParagraphStyle(name="WPRSmall",parent=styles["BodyText"],fontSize=7,leading=9,textColor=colors.HexColor("#555555")))
+    story=[Paragraph(report_title,styles["Title"]),Spacer(1,8)]
+    projects_by_id={str(p.get("project_id")):p for p in (projects or [])}
+    fields=[
+        ("stage_activity","Stage / Activity"),
+        ("work_done_progress_update","Work Done / Progress"),
+        ("issues_delays","Issues / Delays"),
+        ("next_day_plan","Next Day Plan"),
+        ("manpower","Manpower"),
+        ("remarks","Remarks"),
+    ]
+    avail=A4[0]-60
+
+    def safe_para(value, style):
+        if value is None or pd.isna(value) or str(value).strip()=="":
+            txt="—"
+        else:
+            txt=str(value)
+        txt=(txt.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;")
+               .replace("\\n","<br/>"))
+        return Paragraph(txt,style)
+
+    if period_df is None or period_df.empty:
+        story.append(Paragraph("No WPR entries found for the selected period.",styles["Normal"]))
+    else:
+        for pid,grp in period_df.groupby("project_id",sort=True):
+            project=projects_by_id.get(str(pid),{})
+            proj_name=project.get("scope_description") or project.get("project_name") or "Project"
+            client_name=project.get("client") or "—"
+            po=project.get("po_no") or "—"
+            project_header=Table([
+                [Paragraph(f"{str(proj_name).replace('&','&amp;').replace('<','&lt;').replace('>','&gt;')}",styles["WPRProjectTitle"])],
+                [Paragraph(f"<b>Project ID:</b> {str(pid)} &nbsp;&nbsp; <b>Client:</b> {str(client_name)} &nbsp;&nbsp; <b>PO No.:</b> {str(po)}",styles["WPRSmall"])]
+            ],colWidths=[avail])
+            project_header.setStyle(TableStyle([
+                ("BACKGROUND",(0,0),(-1,-1),colors.HexColor("#F7EEEE")),
+                ("BOX",(0,0),(-1,-1),0.8,colors.HexColor("#7D2427")),
+                ("LEFTPADDING",(0,0),(-1,-1),7),("RIGHTPADDING",(0,0),(-1,-1),7),
+                ("TOPPADDING",(0,0),(-1,-1),5),("BOTTOMPADDING",(0,0),(-1,-1),5),
+            ]))
+            story.append(KeepTogether([project_header,Spacer(1,6)]))
+            for idx,(row_idx,row) in enumerate(grp.sort_values("date").iterrows(),start=1):
+                date_label=str(row.get("date") or "—")
+                entry_rows=[[Paragraph(f"<b>Entry {idx}</b> &nbsp; | &nbsp; <b>Date:</b> {date_label}",styles["WPRValue"]), ""]]
+                for field,label in fields:
+                    if field in row.index:
+                        entry_rows.append([safe_para(label,styles["WPRLabel"]),safe_para(row.get(field),styles["WPRValue"])])
+                entry=Table(entry_rows,colWidths=[avail*.24,avail*.76],hAlign="LEFT")
+                entry.setStyle(TableStyle([
+                    ("SPAN",(0,0),(-1,0)),
+                    ("BACKGROUND",(0,0),(-1,0),colors.HexColor("#7D2427")),
+                    ("TEXTCOLOR",(0,0),(-1,0),colors.white),
+                    ("BOX",(0,0),(-1,-1),0.5,colors.HexColor("#B8B8B8")),
+                    ("INNERGRID",(0,1),(-1,-1),0.25,colors.HexColor("#D6D6D6")),
+                    ("VALIGN",(0,0),(-1,-1),"TOP"),
+                    ("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.white,colors.HexColor("#FAF6F6")]),
+                    ("LEFTPADDING",(0,0),(-1,-1),5),("RIGHTPADDING",(0,0),(-1,-1),5),
+                    ("TOPPADDING",(0,0),(-1,-1),4),("BOTTOMPADDING",(0,0),(-1,-1),4),
+                ]))
+                story.append(KeepTogether([entry,Spacer(1,6)]))
+            story.append(Spacer(1,8))
+    doc.build(story,onFirstPage=_letterhead,onLaterPages=_letterhead)
+    return buff.getvalue()
+
 def _letterhead(canvas, doc):
     canvas.saveState()
     bg=os.path.join(os.path.dirname(__file__),"company_template_bg.png")
@@ -216,6 +289,24 @@ def authenticate(client, phone, password):
 def money(v):
     try: return f"₹{float(v or 0):,.2f}"
     except Exception: return "₹0.00"
+
+def money_compact(v):
+    """Compact Indian currency notation for high-level Master View totals."""
+    try:
+        value=float(v or 0)
+    except Exception:
+        value=0.0
+    sign="-" if value < 0 else ""
+    value=abs(value)
+    if value >= 10_000_000:
+        return f"{sign}₹{value/10_000_000:.2f} cr"
+    if value >= 100_000:
+        lakhs=value/100_000
+        # Use whole lakh wording when exact; otherwise show two decimal places.
+        if abs(lakhs-round(lakhs)) < 1e-9:
+            return f"{sign}₹{lakhs:,.0f} lakhs"
+        return f"{sign}₹{lakhs:.2f} lakhs"
+    return f"{sign}₹{value:,.2f}"
 
 def n(v):
     try: return float(v or 0)
@@ -451,7 +542,7 @@ if page=="Master View":
     pcost,catcost=get_project_costs(table_data)
     order=sum(n(r.get("order_value")) for r in selected); actual=sum(pcost.get(str(r.get("project_id")),0) for r in selected)
     tanks=sum(n(r.get("number_of_tanks")) for r in selected)
-    m1,m2,m3,m4=st.columns(4); m1.metric("ORDER VALUE",money(order)); m2.metric("ACTUAL PROJECT COST",money(actual)); m3.metric("ACTUAL PROFIT",money(order-actual)); m4.metric("PROFIT MARGIN",f"{(order-actual)/order:.2%}" if order else "—")
+    m1,m2,m3,m4=st.columns(4); m1.metric("ORDER VALUE",money_compact(order)); m2.metric("ACTUAL PROJECT COST",money_compact(actual)); m3.metric("ACTUAL PROFIT",money_compact(order-actual)); m4.metric("PROFIT MARGIN",f"{(order-actual)/order:.2%}" if order else "—")
     info=selected[0] if len(selected)==1 else {}
     a,b,c,d=st.columns(4); a.metric("Client",info.get("client","All projects")); b.metric("PO No.",info.get("po_no","—")); c.metric("Status",info.get("status","—")); d.metric("No. of tanks",tanks)
     st.subheader("Actual Heads — Detailed Summary")
@@ -478,8 +569,12 @@ if page=="Master View":
         st.markdown("#### "+title)
         if df.empty: st.info("No data recorded for this cost head.")
         else:
-            view=df[[c for c in columns if c in df.columns]]
-            st.dataframe(style_negative(view),use_container_width=True,hide_index=True)
+            view=df[[c for c in columns if c in df.columns]].copy()
+            # Keep exact source values in DB, but present Avg Rate and Amount to 2 decimals.
+            for col in ["Avg Rate (₹)","Amount (₹)"]:
+                if col in view.columns:
+                    view[col]=pd.to_numeric(view[col],errors="coerce").round(2)
+            st.dataframe(style_negative(view).format(precision=2),use_container_width=True,hide_index=True)
     show_summary("Material Summary",summarize_group("material_summary","item_type","qty"),["Description","Qty","Avg Rate (₹)","Amount (₹)"])
     show_summary("Consumables Summary",summarize_group("consumable_summary","item","qty"),["Description","Qty","Avg Rate (₹)","Amount (₹)"])
     show_summary("Labour Cost Summary",summarize_group("labour_cost_summary","category","qty"),["Description","Qty","Avg Rate (₹)","Amount (₹)"])
@@ -510,7 +605,14 @@ if page=="Master View":
         plt.close(fig)
     else:
         st.info("No actual cost values available for the pie chart.")
-    st.dataframe(style_negative(final_df),use_container_width=True,hide_index=True)
+    breakdown_style=style_negative(final_df).format({
+        "Budget (₹)":money_compact,
+        "Actual (₹)":money_compact,
+        "Variance (₹)":money_compact,
+        "Budget":money_compact,
+        "Actual":money_compact,
+    })
+    st.dataframe(breakdown_style,use_container_width=True,hide_index=True)
     report_summaries=[
         ("Material Summary",summarize_group("material_summary","item_type","qty")[["Description","Qty","Avg Rate (₹)","Amount (₹)"]] if not summarize_group("material_summary","item_type","qty").empty else pd.DataFrame()),
         ("Consumables Summary",summarize_group("consumable_summary","item","qty")[["Description","Qty","Avg Rate (₹)","Amount (₹)"]] if not summarize_group("consumable_summary","item","qty").empty else pd.DataFrame()),
@@ -564,7 +666,9 @@ elif page=="WPR":
             st.caption(f"Client: {pr.get('client','')} · PO No.: {pr.get('po_no','')}")
             subset=grp[[c for c in ["date","stage_activity","work_done_progress_update","issues_delays","next_day_plan","manpower","remarks"] if c in grp.columns]].rename(columns={"date":"Date","stage_activity":"Stage / Activity","work_done_progress_update":"Work Done / Progress","issues_delays":"Issues / Delays","next_day_plan":"Next Day Plan","manpower":"Manpower","remarks":"Remarks"})
             st.dataframe(style_negative(subset),use_container_width=True,hide_index=True)
-        st.download_button("Download PDF",dataframe_pdf(period,"MEC Engineering Works — Weekly Progress Report"),"weekly_progress_report.pdf","application/pdf")
+        wpr_title=f"MEC Engineering Works — Weekly Progress Report ({start:%d %b %Y} to {end:%d %b %Y})"
+        wpr_pdf=wpr_cards_pdf(period,projects,wpr_title)
+        st.download_button("Download PDF",wpr_pdf,"weekly_progress_report.pdf","application/pdf")
 
 elif page=="Projects":
     st.title("📁 Projects Register")
