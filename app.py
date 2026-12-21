@@ -201,6 +201,17 @@ def get_project_costs(tables):
 
 def make_df(rows): return pd.DataFrame(rows or [])
 
+def style_negative(df):
+    """Color every negative numeric cell red in any displayed dataframe."""
+    if df is None or df.empty:
+        return df
+    def negative_red(value):
+        if isinstance(value, (int, float, np.number)) and pd.notna(value) and value < 0:
+            return "color: red; font-weight: 600;"
+        return ""
+    return df.style.applymap(negative_red)
+
+
 def amount_for(table, vals):
     # Excel formulas: amount = quantity * rate irrespective of unit.
     if table in ("material_summary","consumable_summary","labour_cost_summary"):
@@ -218,7 +229,7 @@ def editor_page(client, label, table, pk, fields, project_ids, project_rows):
         display=shown.copy()
         if table in ("material_summary","consumable_summary","labour_cost_summary"):
             display["amount"]=display.apply(lambda r: amount_for(table,r.to_dict()),axis=1)
-        st.dataframe(display,use_container_width=True,hide_index=True)
+        st.dataframe(style_negative(display),use_container_width=True,hide_index=True)
         st.download_button("Download PDF",dataframe_pdf(display, label+" — filtered data"),file_name=table+"_filtered.pdf",mime="application/pdf")
     else: st.info("No records in this sheet yet.")
     st.divider()
@@ -296,22 +307,11 @@ with st.sidebar:
     st.markdown("## 🏭 MEC Engineering Works")
     st.caption(f"Signed in: {user.get('display_name') or user.get('phone')} · {str(user.get('role') or 'staff').title()}")
     sheet_pages=["Master View","Log Report","WPR","Projects","Material Summary","Consumable Summary","Labour Cost Summary","Subcontracting","Other Expenses","Daily Log","Lists","WPR Calc"]
-    page=st.session_state.get("active_page", "Master View")
-    st.caption("Use the sheet tabs above the workspace to navigate.") 
+    page=st.radio("Workbook pages", sheet_pages, key="active_page")
     st.divider()
-    if st.button("Log out",use_container_width=True): st.session_state.pop("user",None); st.rerun()
-
-# Horizontal workbook-style navigation tabs (buttons maintain selected page and rerun).
-sheet_pages=["Master View","Log Report","WPR","Projects","Material Summary","Consumable Summary","Labour Cost Summary","Subcontracting","Other Expenses","Daily Log","Lists","WPR Calc"]
-for nav_row in [sheet_pages[:6], sheet_pages[6:]]:
-    nav_cols=st.columns(len(nav_row))
-    for nav_col, nav_label in zip(nav_cols, nav_row):
-        with nav_col:
-            if st.button(nav_label, key="nav_"+nav_label, use_container_width=True,
-                         type="primary" if page==nav_label else "secondary"):
-                st.session_state["active_page"]=nav_label
-                st.rerun()
-page=st.session_state.get("active_page", page)
+    if st.button("Log out",use_container_width=True):
+        st.session_state.pop("user",None)
+        st.rerun()
 
 # Pull data once per rerun for report/dashboard views
 if page in ["Master View","Log Report","WPR","WPR Calc"]:
@@ -320,7 +320,7 @@ if page in ["Master View","Log Report","WPR","WPR Calc"]:
         try: table_data[table]=fetch_all(client,table)
         except Exception as e: st.warning(f"Could not load {label}: {e}"); table_data[table]=[]
 
-elif page=="Master View":
+if page=="Master View":
     st.title("📈 Master View")
     pick=st.selectbox("SELECT PROJECT",["ALL PROJECTS"]+project_ids,key="master_project")
     selected=[r for r in projects if pick=="ALL PROJECTS" or str(r.get("project_id"))==pick]
@@ -350,7 +350,7 @@ elif page=="Master View":
         if df.empty: st.info("No data recorded for this cost head.")
         else:
             view=df[[c for c in columns if c in df.columns]]
-            st.dataframe(view,use_container_width=True,hide_index=True)
+            st.dataframe(style_negative(view),use_container_width=True,hide_index=True)
             st.download_button("Download PDF — "+title,dataframe_pdf(view,"MEC Engineering Works — "+title),key="pdf_master_"+title,file_name=title.lower().replace(" ","_")+".pdf",mime="application/pdf")
     show_summary("Material Summary",summarize_group("material_summary","item_type","qty"),["Description","Qty","Avg Rate (₹)","Amount (₹)"])
     show_summary("Consumables Summary",summarize_group("consumable_summary","item","qty"),["Description","Qty","Avg Rate (₹)","Amount (₹)"])
@@ -370,10 +370,10 @@ elif page=="Master View":
     breakdown.append({"Cost Head":"Profit (Order Value − Total Cost)","Budget (₹)":order-total_budget,"Actual (₹)":order-total_actual,"Variance (₹)":(order-total_actual)-(order-total_budget)})
     breakdown.append({"Cost Head":"Profit Margin (%)","Budget (₹)":(order-total_budget)/order*100 if order else 0,"Actual (₹)":(order-total_actual)/order*100 if order else 0,"Variance (₹)":((order-total_actual)-(order-total_budget))/order*100 if order else 0})
     final_df=make_df(breakdown)
-    st.dataframe(final_df,use_container_width=True,hide_index=True)
+    st.dataframe(style_negative(final_df),use_container_width=True,hide_index=True)
     st.download_button("Download PDF — Final Cost Breakdown",dataframe_pdf(final_df,"MEC Engineering Works — Final Project Cost Breakdown"),"final_cost_breakdown.pdf","application/pdf")
     st.subheader("Detailed project register")
-    st.dataframe(make_df(selected),use_container_width=True,hide_index=True)
+    st.dataframe(style_negative(make_df(selected)),use_container_width=True,hide_index=True)
 
 elif page=="Log Report":
     st.title("📝 Log Report")
@@ -391,7 +391,7 @@ elif page=="Log Report":
         if "date" in out: out=out.sort_values("date",ascending=True)
         show_cols=[c for c in ["date","project_id","stage_activity","work_done_progress_update","manpower","issues_delays","next_day_plan","remarks"] if c in out.columns]
         report=out[show_cols].rename(columns={"date":"Date","project_id":"Project ID","stage_activity":"Stage / Activity","work_done_progress_update":"Work Done / Progress Update","manpower":"Manpower","issues_delays":"Issues / Delays","next_day_plan":"Next Day Plan","remarks":"Remarks"})
-        st.metric("Entries shown",len(report)); st.dataframe(report,use_container_width=True,hide_index=True)
+        st.metric("Entries shown",len(report)); st.dataframe(style_negative(report),use_container_width=True,hide_index=True)
         st.download_button("Download PDF",dataframe_pdf(report,"MEC Engineering Works — Log Report"),"log_report.pdf","application/pdf")
 
 elif page=="WPR":
@@ -413,7 +413,7 @@ elif page=="WPR":
             st.markdown(f"### {pid} — {pr.get('scope_description','')} ")
             st.caption(f"Client: {pr.get('client','')} · PO No.: {pr.get('po_no','')}")
             subset=grp[[c for c in ["date","stage_activity","work_done_progress_update","issues_delays","next_day_plan","manpower","remarks"] if c in grp.columns]].rename(columns={"date":"Date","stage_activity":"Stage / Activity","work_done_progress_update":"Work Done / Progress","issues_delays":"Issues / Delays","next_day_plan":"Next Day Plan","manpower":"Manpower","remarks":"Remarks"})
-            st.dataframe(subset,use_container_width=True,hide_index=True)
+            st.dataframe(style_negative(subset),use_container_width=True,hide_index=True)
         st.download_button("Download PDF",dataframe_pdf(period,"MEC Engineering Works — Weekly Progress Report"),"weekly_progress_report.pdf","application/pdf")
 
 elif page=="Projects":
@@ -443,7 +443,7 @@ elif page=="Projects":
     if not project_view.empty:
         cols=[c for c in ["project_id","client","scope_description","po_no","number_of_tanks","order_value","start_date","dispatch_date","status","budget_material","budget_consumables","budget_labour","budget_subcontracting","budget_other_expenses","total_budget","actual_cost_to_date","profit","margin_percent","under_over_budget"] if c in project_view.columns]
         rename={"total_budget":"Total Budget (₹)","actual_cost_to_date":"Actual Cost to Project (₹)","profit":"Profit (₹)","margin_percent":"Profit Margin %","under_over_budget":"Under / (Over) Budget (₹)"}
-        st.dataframe(project_view[cols].rename(columns=rename),use_container_width=True,hide_index=True)
+        st.dataframe(style_negative(project_view[cols].rename(columns=rename)),use_container_width=True,hide_index=True)
         st.download_button("Download PDF",dataframe_pdf(project_view[cols].rename(columns=rename),"MEC Engineering Works — Projects Register"),"projects_register.pdf","application/pdf")
         st.caption("Profit = Order Value − Actual Cost. Profit Margin % = Profit ÷ Order Value. Budget variance = Total Budget − Actual Cost.")
     editor_page(client,"Projects — Add / Edit / Delete","projects","project_id",[(f,l,k) for f,l,k,_ in PROJECT_FIELDS],project_ids,projects)
@@ -462,11 +462,11 @@ elif page=="Lists":
     }
     for label,key in list_labels.items():
         with st.expander(label):
-            st.dataframe(pd.DataFrame({"Dropdown Values":WORKBOOK_LISTS[key]}),use_container_width=True,hide_index=True)
+            st.dataframe(style_negative(pd.DataFrame({"Dropdown Values":WORKBOOK_LISTS[key]})),use_container_width=True,hide_index=True)
     with st.expander("Project Status"):
-        st.dataframe(pd.DataFrame({"Dropdown Values":STATUS_OPTIONS}),use_container_width=True,hide_index=True)
+        st.dataframe(style_negative(pd.DataFrame({"Dropdown Values":STATUS_OPTIONS})),use_container_width=True,hide_index=True)
     with st.expander("Payment Status"):
-        st.dataframe(pd.DataFrame({"Dropdown Values":PAYMENT_OPTIONS}),use_container_width=True,hide_index=True)
+        st.dataframe(style_negative(pd.DataFrame({"Dropdown Values":PAYMENT_OPTIONS})),use_container_width=True,hide_index=True)
     st.caption("These are matched to the Lists sheet's current dropdown entries. They are code-defined constants; editing them requires changing WORKBOOK_LISTS in app.py.")
     lists_df=pd.DataFrame([{"List Name":label,"Values":", ".join(WORKBOOK_LISTS[key])} for label,key in list_labels.items()])
     st.download_button("Download PDF — Lists",dataframe_pdf(lists_df,"MEC Engineering Works — Dropdown Lists"),"dropdown_lists.pdf","application/pdf")
@@ -484,7 +484,7 @@ elif page=="WPR Calc":
         for p in projects:
             pid=str(p.get("project_id")); grp=period[period.project_id.astype(str)==pid]
             stats.append({"Project Slot":len(stats)+1,"Project ID":pid,"Entries in period":len(grp),"Block size (rows)":len(grp)+3 if len(grp) else 0,"Start line":1})
-        st.dataframe(make_df(stats),use_container_width=True,hide_index=True)
+        st.dataframe(style_negative(make_df(stats)),use_container_width=True,hide_index=True)
         st.metric("Report lines used",sum(x["Block size (rows)"] for x in stats))
         stats_df=make_df(stats)
         st.download_button("Download PDF — WPR Calc",dataframe_pdf(stats_df,"MEC Engineering Works — WPR Calc"),"wpr_calc.pdf","application/pdf")
