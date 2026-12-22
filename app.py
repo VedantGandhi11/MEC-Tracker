@@ -519,12 +519,26 @@ def editor_page(client, label, table, pk, fields, project_ids, project_rows):
         else:
             ids=df[pk].tolist()
             chosen=st.selectbox("Select record by ID",ids,key=f"choose_{table}_{epoch}")
+
+            # Streamlit retains widget state for keys across reruns. When the
+            # selected ID changes, advance an edit generation and rerun once so
+            # every edit widget is recreated with defaults from the newly fetched
+            # Supabase record (rather than values belonging to the prior ID).
+            selection_key=f"edit_selected_id_{table}_{epoch}"
+            edit_generation_key=f"edit_generation_{table}_{epoch}"
+            previous_selected=st.session_state.get(selection_key)
+            if previous_selected is None or str(previous_selected)!=str(chosen):
+                st.session_state[selection_key]=chosen
+                st.session_state[edit_generation_key]=int(st.session_state.get(edit_generation_key,0))+1
+                st.rerun()
+
+            edit_generation=int(st.session_state.get(edit_generation_key,0))
             record=next(r for r in records if str(r.get(pk))==str(chosen))
             vals={}
             c=st.columns(2)
             for i,(f,l,k) in enumerate(fields):
                 with c[i%2]:
-                    vals[f]=field_widget(f,l,k,f"edit_{table}_{epoch}_{f}",project_ids,record.get(f))
+                    vals[f]=field_widget(f,l,k,f"edit_{table}_{epoch}_{edit_generation}_{chosen}_{f}",project_ids,record.get(f))
             auto_amount=table in ("material_summary","consumable_summary","labour_cost_summary")
             if auto_amount:
                 amt=amount_for(table,vals)
