@@ -368,6 +368,16 @@ def load_projects(client):
     rows=fetch_all(client,"projects")
     return rows, [str(r["project_id"]) for r in rows if r.get("project_id")]
 
+
+def project_title(project_id, project_rows):
+    """Human-readable project label while keeping project_id as the selectbox value."""
+    project=next((r for r in (project_rows or []) if str(r.get("project_id"))==str(project_id)),{})
+    title=str(project.get("scope_description") or project.get("project_name") or "").strip()
+    client_name=str(project.get("client") or "").strip()
+    if title and client_name:
+        return f"{title} — {client_name}"
+    return title or str(project_id)
+
 def load_lists_from_db(client):
     """Load workbook dropdown categories and values from public.lists."""
     rows=fetch_all(client,"lists")
@@ -381,10 +391,10 @@ def load_lists_from_db(client):
             for key,values in grouped.items()}
 
 
-def field_widget(field,label,kind,key,project_ids,old=None):
+def field_widget(field,label,kind,key,project_ids,project_rows=None,old=None):
     if kind=="project":
         opts=project_ids or [""]; idx=opts.index(old) if old in opts else 0
-        return st.selectbox(label,opts,index=idx,key=key)
+        return st.selectbox(label,opts,index=idx,key=key,format_func=lambda pid:project_title(pid,project_rows))
     if kind=="date":
         try: default=date.fromisoformat(str(old)[:10]) if old else date.today()
         except Exception: default=date.today()
@@ -405,11 +415,12 @@ def field_widget(field,label,kind,key,project_ids,old=None):
         return st.selectbox(label,opts,index=idx,key=key)
     return st.text_input(label,value=str(old or ""),key=key)
 
-def table_filter_ui(df, project_ids, include_dates=True, prefix="flt"):
+def table_filter_ui(df, project_ids, project_rows=None, include_dates=True, prefix="flt"):
     if df.empty: return df
     cols=st.columns([1.4,1.2,1.2,1.6])
     with cols[0]:
-        project_filter=st.selectbox("Project filter",["All projects"]+project_ids,key=prefix+"_project")
+        project_options=["All projects"]+project_ids
+        project_filter=st.selectbox("Project filter",project_options,key=prefix+"_project",format_func=lambda pid: "All projects" if pid=="All projects" else project_title(pid,project_rows))
     with cols[1]:
         search=st.text_input("Search rows",key=prefix+"_search",placeholder="Type to search…")
     datecol="date" if "date" in df.columns else None
@@ -473,7 +484,7 @@ def editor_page(client, label, table, pk, fields, project_ids, project_rows):
     df=make_df(records)
 
     if not df.empty:
-        shown=table_filter_ui(df,project_ids,prefix=f"filter_{table}_{epoch}")
+        shown=table_filter_ui(df,project_ids,project_rows=project_rows,prefix=f"filter_{table}_{epoch}")
         display=shown.copy()
         if table in ("material_summary","consumable_summary","labour_cost_summary"):
             display["amount"]=display.apply(lambda r: amount_for(table,r.to_dict()),axis=1)
@@ -492,7 +503,7 @@ def editor_page(client, label, table, pk, fields, project_ids, project_rows):
         c=st.columns(2)
         for i,(f,l,k) in enumerate(fields):
             with c[i%2]:
-                vals[f]=field_widget(f,l,k,f"add_{table}_{epoch}_{f}",project_ids)
+                vals[f]=field_widget(f,l,k,f"add_{table}_{epoch}_{f}",project_ids,project_rows=project_rows)
         auto_amount=table in ("material_summary","consumable_summary","labour_cost_summary")
         if auto_amount:
             amt=amount_for(table,vals)
@@ -518,7 +529,7 @@ def editor_page(client, label, table, pk, fields, project_ids, project_rows):
             st.info("There are no records to edit or delete.")
         else:
             ids=df[pk].tolist()
-            chosen=st.selectbox("Select record by ID",ids,key=f"choose_{table}_{epoch}")
+            chosen=st.selectbox("Select record",ids,key=f"choose_{table}_{epoch}",format_func=lambda record_id: project_title(record_id,project_rows) if table=="projects" else str(record_id))
 
             # Streamlit retains widget state for keys across reruns. When the
             # selected ID changes, advance an edit generation and rerun once so
@@ -538,7 +549,7 @@ def editor_page(client, label, table, pk, fields, project_ids, project_rows):
             c=st.columns(2)
             for i,(f,l,k) in enumerate(fields):
                 with c[i%2]:
-                    vals[f]=field_widget(f,l,k,f"edit_{table}_{epoch}_{edit_generation}_{chosen}_{f}",project_ids,record.get(f))
+                    vals[f]=field_widget(f,l,k,f"edit_{table}_{epoch}_{edit_generation}_{chosen}_{f}",project_ids,project_rows=project_rows,old=record.get(f))
             auto_amount=table in ("material_summary","consumable_summary","labour_cost_summary")
             if auto_amount:
                 amt=amount_for(table,vals)
@@ -632,7 +643,7 @@ if page in ["Master View","Log Report","WPR","WPR Calc"]:
 
 if page=="Master View":
     st.title("📈 Master View")
-    pick=st.selectbox("SELECT PROJECT",["ALL PROJECTS"]+project_ids,key="master_project")
+    pick=st.selectbox("SELECT PROJECT",["ALL PROJECTS"]+project_ids,key="master_project",format_func=lambda pid: "ALL PROJECTS" if pid=="ALL PROJECTS" else project_title(pid,projects))
     selected=[r for r in projects if pick=="ALL PROJECTS" or str(r.get("project_id"))==pick]
     pcost,catcost=get_project_costs(table_data)
     order=sum(n(r.get("order_value")) for r in selected); actual=sum(pcost.get(str(r.get("project_id")),0) for r in selected)
@@ -727,7 +738,7 @@ elif page=="Log Report":
     logs=make_df(table_data.get("daily_log",[]))
     if logs.empty: st.info("No Daily Log entries yet.")
     else:
-        proj=st.selectbox("SELECT PROJECT",["ALL PROJECTS"]+project_ids,key="logreport_project")
+        proj=st.selectbox("SELECT PROJECT",["ALL PROJECTS"]+project_ids,key="logreport_project",format_func=lambda pid: "ALL PROJECTS" if pid=="ALL PROJECTS" else project_title(pid,projects))
         datecol=st.columns(2)
         with datecol[0]: start=st.date_input("Log period start",value=None,key="logreport_start")
         with datecol[1]: end=st.date_input("Log period end",value=None,key="logreport_end")
